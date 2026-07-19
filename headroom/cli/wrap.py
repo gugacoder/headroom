@@ -5,6 +5,7 @@ Usage:
     headroom wrap copilot -- --model ...    # Start proxy + launch GitHub Copilot CLI
     headroom wrap codex                     # Start proxy + OpenAI Codex CLI
     headroom wrap aider                     # Start proxy + aider
+    headroom wrap hammer                    # Start proxy + hammer (KeepCoding agent CLI)
     headroom wrap openclaude                # Start proxy + OpenClaude
     headroom wrap vibe                      # Start proxy + Mistral Vibe
     headroom wrap grok                      # Start proxy + Grok CLI
@@ -64,6 +65,7 @@ from headroom.copilot_auth import (
     resolve_subscription_bearer_token_details,
 )
 from headroom.providers.aider import build_launch_env as _build_aider_launch_env
+from headroom.providers.hammer import build_launch_env as _build_hammer_launch_env
 from headroom.providers.claude import (
     REMOTE_CONTROL_BASE_URL_ENV,
     TOOL_SEARCH_DEFAULT,
@@ -2685,8 +2687,8 @@ def _run_proxy_only_watcher(
     Ctrl+C. This helper unifies that lifecycle so the per-agent diff is
     just the ``print_setup_lines`` callback.
 
-    The Pattern-A subcommands (aider / copilot / codex / goose / openhands)
-    launch a child binary via ``_launch_tool`` instead and never come
+    The Pattern-A subcommands (aider / copilot / codex / goose / openhands /
+    hammer) launch a child binary via ``_launch_tool`` instead and never come
     through here. ``_launch_tool`` owns the proxy lifecycle on that path.
     """
     proxy_holder: list[subprocess.Popen | None] = [None]
@@ -5728,6 +5730,106 @@ def aider(
         learn=learn,
         memory=memory,
         agent_type="aider",
+        code_graph=code_graph,
+        backend=backend,
+        anyllm_provider=anyllm_provider,
+        region=region,
+    )
+
+
+# =============================================================================
+# Hammer
+# =============================================================================
+
+
+@wrap.command(context_settings={"ignore_unknown_options": True})
+@_rtk_option
+@click.option(
+    "--port", "-p", default=8787, type=click.IntRange(1, 65535), help="Proxy port (default: 8787)"
+)
+@click.option(
+    "--no-context-tool",
+    "--no-rtk",
+    "no_rtk",
+    is_flag=True,
+    help="Skip CLI context-tool setup",
+)
+@click.option(
+    "--code-graph",
+    is_flag=True,
+    help="Enable code graph indexing via codebase-memory-mcp (optional)",
+)
+@click.option("--no-proxy", is_flag=True, help="Skip proxy startup (use existing proxy)")
+@click.option("--learn", is_flag=True, help="Enable live traffic learning")
+@click.option("--memory", is_flag=True, help="Enable persistent cross-session memory")
+@click.option(
+    "--backend", default=None, help="API backend: 'anthropic', 'anyllm', 'litellm-vertex', etc."
+)
+@click.option("--anyllm-provider", default=None, help="Provider for any-llm backend")
+@click.option("--region", default=None, help="Cloud region for Bedrock/Vertex")
+@click.option("--verbose", "-v", is_flag=True, help="Verbose output")
+@click.option("--prepare-only", is_flag=True, hidden=True)
+@click.argument("hammer_args", nargs=-1, type=click.UNPROCESSED)
+def hammer(
+    port: int,
+    no_rtk: bool,
+    code_graph: bool,
+    no_proxy: bool,
+    learn: bool,
+    memory: bool,
+    backend: str | None,
+    anyllm_provider: str | None,
+    region: str | None,
+    verbose: bool,
+    prepare_only: bool,
+    hammer_args: tuple,
+) -> None:
+    """Launch Hammer (KeepCoding's agent CLI) through Headroom proxy.
+
+    \b
+    Sets OPENAI_BASE_URL and ANTHROPIC_BASE_URL to route all API calls
+    through Headroom. Sets up the selected CLI context tool so Hammer uses
+    token-optimized commands.
+
+    \b
+    Examples:
+        headroom wrap hammer                             # Start proxy + context tool + hammer
+        headroom wrap hammer --no-context-tool           # Skip CLI context-tool setup
+        headroom wrap hammer --backend litellm-vertex --region us-central1
+    """
+    # Setup CLI context tool for hammer.
+    if not no_rtk:
+        if _selected_context_tool() == _CONTEXT_TOOL_LEAN_CTX:
+            click.echo("  Setting up lean-ctx for hammer...")
+            _setup_lean_ctx_agent("hammer", verbose=verbose)
+        else:
+            click.echo("  Setting up rtk for hammer...")
+            _ensure_rtk_binary(verbose=verbose)
+
+    if prepare_only:
+        return
+
+    hammer_bin = shutil.which("hammer")
+    if not hammer_bin:
+        click.echo("Error: 'hammer' not found in PATH.")
+        click.echo("Install hammer from the atrium-managed submodule (D:\\atrium\\workspace\\hammer\\hammer).")
+        raise SystemExit(1)
+
+    env, env_vars_display = _build_hammer_launch_env(
+        port, os.environ, project=_project_name_from_cwd()
+    )
+
+    _launch_tool(
+        binary=hammer_bin,
+        args=hammer_args,
+        env=env,
+        port=port,
+        no_proxy=no_proxy,
+        tool_label="HAMMER",
+        env_vars_display=env_vars_display,
+        learn=learn,
+        memory=memory,
+        agent_type="hammer",
         code_graph=code_graph,
         backend=backend,
         anyllm_provider=anyllm_provider,
